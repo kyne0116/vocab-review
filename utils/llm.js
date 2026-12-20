@@ -8,11 +8,14 @@
 //   ① 识别自带自评注记（note：注记还原说明 / 低置信），候选页对用户透明展示；
 //   ② correctWord 单词级带图纠错（待补义词「AI 纠错」入口 / 候选页长按）；
 //   ③ AUTO_FIX=true 时查义失败词自动拉取纠错建议（仅展示，用户点「改用它」才生效）。
-// 2026-11-21 回退链：主配置（免费 glm-4.6v-flash）请求失败（429 限流/余额不足/网络错误等）
-//   时按 fallbacks 配置顺序依次切换收费 Key 重试，顺序靠前优先；全链失败才降级 VK/报错。
+// 2026-11-21 回退链：主配置请求失败（429 限流/余额不足/网络错误等）
+//   时按 fallbacks 配置顺序依次切换重试，顺序靠前优先；全链失败才降级 VK/报错。
+// 2026-12-20：取消免费 glm-4.6v-flash 主路线——识别/纠错只走收费 glm-4.6v（用户裁决：
+//   免费模型 429 限流频繁不可控，识别稳定性优先于费用）。欠费/额度用尽单独分类
+//   LLM_ARREARS（官方错误码 1113/1308/1310/1316~1321，docs.bigmodel.cn/cn/faq/api-code），
+//   拍照页对该类错误弹明确充值文案，不静默降级（1302 限流/1305 过载仍属重试类，不算欠费）。
 
-const DEFAULT_MODEL = 'glm-4.6v-flash'; // 免费主路线（2026-11-08 升级，实测可用）
-const FALLBACK_MODEL = 'glm-4.6v';     // 回退链默认付费旗舰（fallback 未写 model 时使用）
+const DEFAULT_MODEL = 'glm-4.6v'; // 收费主路线（2026-12-20 起唯一模型；cfg.model 缺省值）
 const DEFAULT_BASE_URL = 'https://open.bigmodel.cn';
 let cfg = { apiKey: '', model: DEFAULT_MODEL, baseUrl: DEFAULT_BASE_URL };
 try { cfg = require('./llm.config.js'); } catch (e) { /* 未创建配置文件：AI 主路线停用，走 VK */ }
@@ -41,8 +44,20 @@ function errOf(code, message) {
   return e;
 }
 
+// 欠费/额度用尽判定（纯函数，L1 可测；2026-12-20 官方错误码表）：
+// 1113=账户已欠费；1308/1310=使用上限（限额窗口用尽）；1316~1321=使用上限且余额不足
+// 无法超额按量付费；message 兜底关键词覆盖官方文案变体。1302 限流/1305 过载/401 鉴权
+// 均不算欠费（属重试或配置问题，保持原语义）。
+const ARREARS_CODES = { 1113: 1, 1308: 1, 1310: 1, 1316: 1, 1317: 1, 1318: 1, 1319: 1, 1320: 1, 1321: 1 };
+const ARREARS_RE = /(欠费|余额不足|使用上限|请充值|arrears|insufficient.?balance|quota.?exhausted)/i;
+function isArrears(statusCode, apiCode, apiMessage) {
+  const code = Number(apiCode);
+  if (code && ARREARS_CODES[code]) return true;
+  return !!(apiMessage && ARREARS_RE.test(String(apiMessage)));
+}
+
 function configured() {
-  // 主 Key 或任一 fallback 有效即启用（链构建已过滤无效项）：免费不可用时收费 Key 顶替
+  // 主 Key 或任一 fallback 有效即启用（链构建已过滤无效项）
   return buildChain().length > 0;
 }
 
@@ -89,7 +104,7 @@ function fileBase64(path) {
 }
 
 // 回退链构建（纯函数，L1 可测）：主配置（Key 有效时）排链首，fallbacks 按配置顺序依次追加，
-// 无效项（无 Key / Key 过短 / null）过滤；fallback 未写 model 时用付费旗舰 FALLBACK_MODEL
+// 无效项（无 Key / Key 过短 / null）过滤；fallback 未写 model 时缺省主模型 glm-4.6v
 function chainFrom(config) {
   const list = [];
   if (config && typeof config.apiKey === 'string' && config.apiKey.length >= 20) {
@@ -98,7 +113,7 @@ function chainFrom(config) {
   const fb = config && Array.isArray(config.fallbacks) ? config.fallbacks : [];
   fb.forEach(function (f) {
     if (f && typeof f.apiKey === 'string' && f.apiKey.length >= 20) {
-      list.push({ apiKey: f.apiKey, model: f.model || FALLBACK_MODEL });
+      list.push({ apiKey: f.apiKey, model: f.model || DEFAULT_MODEL });
     }
   });
   return list;
@@ -137,8 +152,11 @@ function requestOnce(item, b64, mime, prompt) {
       data: body,
       success: function (res) {
         if (res.statusCode !== 200) {
-          return reject(errOf('LLM_HTTP_' + res.statusCode, 'AI 接口返回 ' + res.statusCode + '（'
-            + (res.data && res.data.error && res.data.error.message || '无错误详情') + '）'));
+          const apiMsg = (res.data && res.data.error && res.data.error.message) || '无错误详情';
+          const apiCode = res.data && res.data.error && res.data.error.code;
+          // 欠费/额度用尽单独分类 LLM_ARREARS：拍照页据此弹明确充值文案（2026-12-20）
+          const code = isArrears(res.statusCode, apiCode, apiMsg) ? 'LLM_ARREARS' : 'LLM_HTTP_' + res.statusCode;
+          return reject(errOf(code, 'AI 接口返回 ' + res.statusCode + '（' + apiMsg + '）'));
         }
         const content = res.data && res.data.choices && res.data.choices[0]
           && res.data.choices[0].message && res.data.choices[0].message.content;
@@ -298,6 +316,7 @@ module.exports = {
   MAX_SEND_EDGE: MAX_SEND_EDGE,
   AUTO_FIX: AUTO_FIX,
   configured: configured,
+  isArrears: isArrears, // 欠费/额度用尽分类（纯函数，L1 可测）
   chainFrom: chainFrom, // 以下供 L1 测试（纯函数，不依赖 wx）
   buildChain: buildChain,
   parseWords: parseWords,

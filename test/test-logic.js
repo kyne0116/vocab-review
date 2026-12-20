@@ -1362,20 +1362,33 @@ eq(store.getStats().mastered, 35, '30 十轮+池空 → 全批词计入已掌握
 const llm = require(path.join(__dirname, '..', 'utils', 'llm.js'));
 const key = (p, s) => p.repeat(32) + '.' + s.repeat(16); // 49 字符，满足 ≥20 长度校验
 const chain31 = llm.chainFrom({
-  apiKey: key('a', 'x'), model: 'glm-4.6v-flash',
+  apiKey: key('a', 'x'), model: 'glm-4.6v',
   fallbacks: [{ apiKey: key('b', 'y') }, { apiKey: 'short' }, null, { apiKey: key('c', 'z'), model: 'glm-5v-turbo' }, { model: 'glm-4.6v' }]
 });
 eq(chain31.length, 3, '31 主配置+两个有效 fallback 入链，无效项（短Key/null/无Key）被过滤');
-eq(chain31[0].model, 'glm-4.6v-flash', '31 主配置（免费模型）排链首');
+eq(chain31[0].model, 'glm-4.6v', '31 主配置（收费模型）排链首');
 eq(chain31[1].apiKey, key('b', 'y'), '31 fallback 按数组顺序排布（靠前优先）');
-eq(chain31[1].model, 'glm-4.6v', '31 fallback 未写 model 时缺省付费旗舰 glm-4.6v');
+eq(chain31[1].model, 'glm-4.6v', '31 fallback 未写 model 时缺省主模型 glm-4.6v');
 eq(chain31[2].model, 'glm-5v-turbo', '31 fallback 显式 model 按配置');
 eq(llm.chainFrom({ apiKey: '', fallbacks: [{ apiKey: key('b', 'y') }] }).length, 1, '31 主 Key 无效但 fallback 有效时收费顶替入链');
 eq(llm.chainFrom(null).length, 0, '31 配置缺失时空链不抛错');
-eq(llm.chainFrom({ apiKey: key('a', 'x') })[0].model, 'glm-4.6v-flash', '31 主配置未写 model 时缺省免费模型');
-// 本地真实配置（gitignored，可能存在）：链首必为免费主路线（若已配置）
+eq(llm.chainFrom({ apiKey: key('a', 'x') })[0].model, 'glm-4.6v', '31 主配置未写 model 时缺省收费模型 glm-4.6v（2026-12-20 起无免费主路线）');
+// 本地真实配置（gitignored，可能存在）：链首必为收费主路线 glm-4.6v（若已配置）
 const real31 = llm.buildChain();
-if (real31.length) eq(real31[0].model, 'glm-4.6v-flash', '31 本地真实配置链首=免费主路线');
+if (real31.length) eq(real31[0].model, 'glm-4.6v', '31 本地真实配置链首=收费主路线 glm-4.6v');
+
+// ---- 场景31b：欠费/额度用尽分类（utils/llm.js isArrears 纯函数，2026-12-20 官方错误码表） ----
+eq(llm.isArrears(429, 1113, '您的账户已欠费，请充值后重试'), true, '31b 1113 欠费=欠费类');
+eq(llm.isArrears(429, 1308, '已达到 28000 credit 的使用上限。您的限额将在 2026-12-22 15:24 重置'), true, '31b 1308 额度窗口用尽=欠费类');
+eq(llm.isArrears(429, 1310, '您已达到每周使用上限，您的限额将在下周重置'), true, '31b 1310 周/月上限=欠费类');
+eq(llm.isArrears(429, 1316, '已达到 5 小时使用上限。主账号余额不足，无法使用超额按量付费。'), true, '31b 1316 上限+余额不足=欠费类');
+eq(llm.isArrears(429, '1113', '您的账户已欠费，请充值后重试'), true, '31b 业务码为字符串时按数字归一');
+eq(llm.isArrears(429, undefined, '您的账户已欠费，请充值后重试'), true, '31b 无业务码时 message 关键词兜底');
+eq(llm.isArrears(429, 1302, '您的账户已达到速率限制，请您控制请求频率'), false, '31b 1302 限流不算欠费（重试类）');
+eq(llm.isArrears(429, 1305, '该模型当前访问量过大，请您稍后再试'), false, '31b 1305 过载不算欠费（重试类）');
+eq(llm.isArrears(401, 1000, '身份验证失败。'), false, '31b 401 鉴权失败不算欠费（配置问题）');
+eq(llm.isArrears(500, 1200, 'API 调用失败'), false, '31b 500 服务端错误不算欠费');
+eq(llm.isArrears(429, undefined, ''), false, '31b 无码无信息不算欠费');
 
 // ---- 场景32（R23）：词库页分类与首页统计同源同口径 ----
 // 直接铺两批记录：批1 十轮完成且池空（毕业）；批2 十轮完成但池中1词（R22 巩固中）。

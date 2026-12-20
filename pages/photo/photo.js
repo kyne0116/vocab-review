@@ -1,4 +1,5 @@
-// 拍照收词：拍照/选图 → 识别（R05-A：智谱 GLM 主路线，失败自动降级 VisionKit）→ 勾选 → 批量查义 → 收录当前账号。
+// 拍照收词：拍照/选图 → 识别（R05-A：智谱 GLM 主路线，失败自动降级 VisionKit；2026-12-20 起
+// 只走收费 glm-4.6v，欠费/额度用尽不静默降级、弹明确充值文案）→ 勾选 → 批量查义 → 收录当前账号。
 // 勾选规则（2026-11-10）：识别新词与「已收录」词统一可勾选——已收录词不重复入库，默认勾选
 // 随本次会话整体学习（保持 R15「拍了就学」），可取消勾选；只勾选已收录词时无需查义直接收录。
 // 另有「手动录入」入口：不经识别逐词输入，走同一勾选/查义/收录管线（会话与词条带 manual 标）。
@@ -133,22 +134,8 @@ Page({
         that.setData({ recognizeHint: '正在识别第 ' + current + '/' + total + ' 个区域…' });
       });
     };
-    const run = llmOk
-      ? llm.recognize(src).catch(function (err) {
-          console.log('[LLM] 主路线失败，降级本地 VK 识别：' + ((err && err.message) || err));
-          if (that._recognizeId !== requestId) return Promise.reject(err);
-          // 鸿蒙端无 VisionKit，降级 VK 必败（errno=2003000）：直接透出 AI 真实失败原因与可操作引导
-          if (ocr.ohos()) {
-            if (err && err.message) {
-              err.message = 'AI 识别失败：' + err.message + '。鸿蒙手机暂无本机识别兜底，可稍后重试，或用下方「手动录入单词」';
-            }
-            return Promise.reject(err);
-          }
-          that.setData({ recognizeHint: 'AI 识别不可用，已切换本地识别…' });
-          return vkRun();
-        })
-      : vkRun();
-    run.then(function (result) {
+    // 识别结果统一处理（LLM {words, notes} / VK 裸数组共用）；欠费/额度用尽在 handleFail 静默
+    const handleResult = function (result) {
       if (that._recognizeId !== requestId) return;
       // LLM 主路线返回 { words, notes }（R06-A① 自评注记）；VK 降级路线返回裸数组
       const lines = Array.isArray(result) ? result : ((result && result.words) || []);
@@ -201,10 +188,66 @@ Page({
         glueCount: glue.length,
         engine: engine
       });
-    }).catch(function (err) {
+    };
+    const handleFail = function (err) {
       if (that._recognizeId !== requestId) return;
       that.setData({ stage: 'idle', imageSrc: '' });
+      // 欠费/额度用尽已由 arrearsDialog 弹明确文案，这里静默避免重复弹窗
+      if (err && err.code === 'LLM_ARREARS') return;
       wx.showModal({ title: '识别失败', content: (err && err.message) || '请重试', showCancel: false });
+    };
+    const run = llmOk
+      ? llm.recognize(src).catch(function (err) {
+          if (that._recognizeId !== requestId) return Promise.reject(err);
+          // 欠费/额度用尽（LLM_ARREARS）：持续状态，明确文案告知、不静默降级（2026-12-20）
+          if (err && err.code === 'LLM_ARREARS') {
+            that.setData({ stage: 'idle', imageSrc: '' });
+            that.arrearsDialog(function () {
+              if (that._recognizeId !== requestId) return;
+              that.setData({ stage: 'recognizing', imageSrc: src, recognizeHint: '正在识别图片中的单词…' });
+              vkRun().then(handleResult).catch(handleFail);
+            }, function () { that.startManual(); });
+            return Promise.reject(err);
+          }
+          console.log('[LLM] 主路线失败，降级本地 VK 识别：' + ((err && err.message) || err));
+          // 鸿蒙端无 VisionKit，降级 VK 必败（errno=2003000）：直接透出 AI 真实失败原因与可操作引导
+          if (ocr.ohos()) {
+            if (err && err.message) {
+              err.message = 'AI 识别失败：' + err.message + '。鸿蒙手机暂无本机识别兜底，可稍后重试，或用下方「手动录入单词」';
+            }
+            return Promise.reject(err);
+          }
+          that.setData({ recognizeHint: 'AI 识别不可用，已切换本地识别…' });
+          return vkRun();
+        })
+      : vkRun();
+    run.then(handleResult).catch(handleFail);
+  },
+
+  // 欠费/额度用尽明确文案（2026-12-20）：家长充值指引 + 动作分派；非鸿蒙可暂用本机识别，
+  // 鸿蒙（无 VisionKit 兜底）只引导手动录入。confirmText/cancelText 上限 4 字均已遵守。
+  arrearsDialog: function (onVk, onManual) {
+    const that = this;
+    const content = '拍照识别的付费模型（glm-4.6v）额度已用尽或账户欠费，请家长到智谱开放平台控制台（bigmodel.cn）充值后重试。';
+    if (ocr.ohos()) {
+      wx.showModal({
+        title: '识别服务额度已用完',
+        content: content + '可先用「手动录入单词」收录单词。',
+        confirmText: '手动录入',
+        cancelText: '知道了',
+        success: function (r) { if (r.confirm && onManual) onManual(); }
+      });
+      return;
+    }
+    wx.showModal({
+      title: '识别服务额度已用完',
+      content: content + '可先改用本机识别或手动录入。',
+      confirmText: '本机识别',
+      cancelText: '手动录入',
+      success: function (r) {
+        if (r.confirm && onVk) onVk();
+        else if (r.cancel && onManual) onManual();
+      }
     });
   },
 
@@ -296,6 +339,10 @@ Page({
       });
     }).catch(function (err) {
       wx.hideLoading();
+      // 欠费/额度用尽：明确文案（2026-12-20）
+      if (err && err.code === 'LLM_ARREARS') {
+        return wx.showModal({ title: 'AI 核对不可用', content: '识别服务额度已用完或已欠费，请家长到智谱开放平台控制台（bigmodel.cn）充值后重试。', showCancel: false });
+      }
       wx.showToast({ title: ((err && err.message) || 'AI 纠错失败').slice(0, 30), icon: 'none' });
     });
   },
@@ -455,6 +502,10 @@ Page({
       });
     }).catch(function (err) {
       wx.hideLoading();
+      // 欠费/额度用尽：明确文案（2026-12-20）
+      if (err && err.code === 'LLM_ARREARS') {
+        return wx.showModal({ title: 'AI 核对不可用', content: '识别服务额度已用完或已欠费，请家长到智谱开放平台控制台（bigmodel.cn）充值后重试。', showCancel: false });
+      }
       wx.showToast({ title: ((err && err.message) || 'AI 纠错失败').slice(0, 30), icon: 'none' });
     });
   },
