@@ -1,7 +1,7 @@
 {
   "appid": "wx883c54d2308a2450",
   "compileType": "miniprogram",
-  "libVersion": "2.32.3",
+  "libVersion": "latest",
   "projectname": "vocab-review",
   "setting": {
     "es6": true,
