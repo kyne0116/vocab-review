@@ -16,6 +16,8 @@
 .wl-word { font-size: 34rpx; font-weight: bold; color: #e64340; }
 .wl-mean { font-size: 26rpx; color: #555; margin-top: 4rpx; }
 .wl-batch { font-size: 22rpx; margin-top: 4rpx; }
+/* R25：出池进度小字（已对 N/5 次） */
+.wl-cnt { font-size: 22rpx; margin-top: 4rpx; color: #f59a23; }
 .wl-btn {
   background: #e64340;
   color: #fff;

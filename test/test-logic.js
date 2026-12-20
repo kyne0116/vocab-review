@@ -74,34 +74,35 @@ eq(s.items.length, 35, '第3次复习全部35词');
 const forgot3 = {};
 s.items.slice(9, 11).forEach(i => forgot3[i.word] = true);
 store.finishReview(s, forgot3);
-eq(store.getRecords()[0].wrongPool.length, 2, '第3次复习再错2词进入遗忘池');
+eq(store.getRecords()[0].wrongPool.length, 7, '第3次复习再错2词入池（累计制：前5词计数2未达5仍留池）');
 
 // 第5天(9/6)：第4次复习（OFFSETS[3]=+5）
 setDay(2026, 9, 6);
 s = store.buildReviewSession();
 eq(s.due.length, 1, '第5天(9/6)第4次复习到期');
-eq(s.items.length, 2, '第4次只复习遗忘池2词');
-// 答对第1个、忘记第2个 → 遗忘池剩1
+eq(s.items.length, 7, '第4次只复习遗忘池7词');
+// 答对6词计数+1（最高3）、忘记第2词保留计数 → 累计未达5全部留池
 const poolWords = store.getRecords()[0].wrongPool.map(w => w.w);
 const forgot4 = {};
 forgot4[poolWords[1]] = true;
 store.finishReview(s, forgot4);
-eq(store.getRecords()[0].wrongPool.length, 2, '遗忘词需连续答对2次，首次答对仍保留');
+eq(store.getRecords()[0].wrongPool.length, 7, '答错不清零、答对计数未达5：遗忘词全部保留');
 eq(store.getRecords()[0].reviewsDone, 4, '已完成4次复习');
 
-// 第7天(9/8)：第5次复习，2词
+// 第7天(9/8)：第5次复习，7词
 setDay(2026, 9, 8);
 s = store.buildReviewSession();
-eq(s.items.length, 2, '第5次复习遗忘池2词（待连续答对）');
+eq(s.items.length, 7, '第5次复习遗忘池7词（待累计达标）');
 store.finishReview(s, {});
-eq(store.getRecords()[0].wrongPool.length, 1, '第5次答对后仍保留待第二次确认的词');
+eq(store.getRecords()[0].wrongPool.length, 7, '第5次答对计数最高4仍未达5：全部留池');
 
-// 遗忘池清空后，第9天(9/10)第6次复习自动完成
+// 第9天(9/10)第6次复习：计数达5的词自动出池
 setDay(2026, 9, 10);
 s = store.buildReviewSession();
-eq(s.items.length, 1, '遗忘池仍有待第二次确认的词');
+eq(s.items.length, 7, '第6轮仍考遗忘池7词');
 store.finishReview(s, {});
-eq(store.getRecords()[0].reviewsDone, 6, '空池轮自动计次');
+eq(store.getRecords()[0].wrongPool.length, 1, '计数达5的5词自动出池，仅剩1词（累计4次）');
+eq(store.getRecords()[0].reviewsDone, 6, '复习轮次照常计次');
 
 // ---- 场景2：同日多批合并 ----
 setDay(2026, 9, 1); // 回到学习日，学第2批（游标35起）
@@ -202,6 +203,24 @@ eq(tts.zhParts('/ 爱，喜爱'), ['爱', '喜爱'], '开头的斜杠残屑被�
 eq(tts.speakPair('hello', '你好', 2, 1200), 5400, '单段中文每遍 2.7s → 2 遍总时长');
 eq(tts.speakPair('hello', '名字，名称', 2, 1200), 7400, '两段中文每遍 3.7s → 2 遍总时长');
 
+// stopSpoken：清掉未播的定时器，并掐断正在播的音频（2026-11-29 起收起 / 离页即停）
+const ttsOps7 = []; // [操作, 音频地址]；异步收尾时再核一次「被清掉的段没有补播」
+global.wx.createInnerAudioContext = function () {
+  return {
+    src: '',
+    stop: function () { ttsOps7.push(['stop', this.src]); },
+    play: function () { ttsOps7.push(['play', this.src]); }
+  };
+};
+tts.stopSpoken(); // 先清掉上面两次 speakPair 留下的定时器；播放器尚未创建，不应报错
+eq(ttsOps7.length, 0, '播放器未创建时 stopSpoken 不报错、不产生音频操作');
+tts.speak('hello', 'en_US');
+eq(ttsOps7.filter(x => x[0] === 'play').map(x => x[1]), ['https://dict.youdao.com/dictvoice?audio=hello&type=1'], 'speak 立即播放英文');
+const stops7 = ttsOps7.filter(x => x[0] === 'stop').length;
+tts.speakPair('name', 'n. 名字；名称', 1, 800); // 内部先 stopSpoken（掐断 hello），再排英中三段
+tts.stopSpoken();                                 // 显式停止：再掐一次，并清掉刚排的三段
+eq(ttsOps7.filter(x => x[0] === 'stop').length, stops7 + 2, 'stopSpoken 掐断正在播的音频（speakPair 重入 1 次 + 显式调用 1 次）');
+
 // ---- 场景8：教程总览（批次分章） ----
 storage.vocab_records_junior = []; storage.vocab_cursor_junior = 0;
 setDay(2026, 12, 1);
@@ -258,12 +277,12 @@ s9 = store.buildBatchReviewSession(rec9.batchId);
 eq(s9.items.length, 35, '第2轮仍复习全部35词');
 store.finishReview(s9, {});
 eq(store.getRecords()[0].wrongPool.length, 2, '全量轮首次答对仍保留遗忘池');
-// 推进到 reviewsDone=3，第4轮起复习遗忘池（当前为空）
+// 推进到 reviewsDone=3，第4轮起复习遗忘池（池中2词累计2次未达5）
 s9 = store.buildBatchReviewSession(rec9.batchId);
 store.finishReview(s9, {});
 s9 = store.buildBatchReviewSession(rec9.batchId);
 eq(s9.due[0].reviewsDone, 3, '将进行第4轮');
-eq(s9.items.length, 0, '第4轮起复习遗忘池，池空则无内容');
+eq(s9.items.length, 2, '第4轮起复习遗忘池（池中2词计数未达5）');
 // 未知批次 → 空会话
 eq(store.buildBatchReviewSession('nope').due.length, 0, '未知批次返回空');
 
@@ -462,6 +481,8 @@ global.wx.request = function (opts) {
   }, 5);
 };
 function finish() {
+  // 场景7 收尾核验：此时真实定时器已有机会触发，被 stopSpoken 清掉的英中各段不应补播
+  eq(ttsOps7.filter(x => x[0] === 'play').length, 1, 'stopSpoken 清掉未播的定时器（之后的英中各段都没有再播）');
   console.log('\n结果: ' + pass + ' 通过, ' + fail + ' 失败');
   process.exit(fail ? 1 : 0);
 }
@@ -860,7 +881,7 @@ eq(acc25.acc, 93, '两轮加权 65/70 → 93');
 eq(acc25.lastAcc, 100, '最近一次全对 → 100');
 eq(acc25.trend, 'up', '同口径（全量轮）86→100 趋势上升');
 
-// 第3轮忘2词入池，第4轮（遗忘轮只考遗忘池2词，+5天）忘1 → lastAcc=50，
+// 第3轮忘2词（已在池，标错不清零），第4轮（遗忘轮考遗忘池5词，+5天）忘1 → lastAcc=20，
 // 此前无遗忘轮 → trend=null（口径分段，不与全量轮比较、不误报退步）
 setDay(2027, 4, 4);
 s25 = store.buildReviewSession();
@@ -869,16 +890,16 @@ s25.items.slice(0, 2).forEach(function (i) { f25c[i.word] = true; });
 store.finishReview(s25, f25c);
 setDay(2027, 4, 6);
 s25 = store.buildReviewSession();
-eq(s25.items.length, 2, '第4轮只考遗忘池2词');
+eq(s25.items.length, 5, '第4轮考遗忘池5词（累计制下前5词计数未达5仍留池）');
 const pool25 = store.getRecords()[0].wrongPool.map(function (w) { return w.w; });
 const f25d = {};
 f25d[pool25[0]] = true;
 store.finishReview(s25, f25d);
 acc25 = store.getBatchAccuracy(store.getRecords()[0]);
-eq(acc25.lastAcc, 50, '巩固轮 1/2 → 最近正确率50');
-eq(acc25.trend, null, '口径分段：首次巩固轮趋势null（不与全量轮86/100比较）');
+eq(acc25.lastAcc, 80, '遗忘轮 4/5 → 最近正确率80');
+eq(acc25.trend, null, '口径分段：首次遗忘轮趋势null（不与全量轮86/100比较）');
 
-// 25b 排期推演：批1（date 4/1、reviewsDone=4、池2词）+ 新学批2（date 4/6）
+// 25b 排期推演：批1（date 4/1、reviewsDone=4、池5词）+ 新学批2（date 4/6）
 store.saveLearnedBatch(store.nextBatch()); // 静态批2：2027-04-06
 let fc25 = store.getReviewForecast(7);     // 今天=4/6
 eq(fc25.length, 2, '排期：两个未来节点');
@@ -886,7 +907,7 @@ eq(fc25[0].date, '2027-04-07', '批2第1轮在4/7（全量轮）');
 eq(fc25[0].words, 35, '批2到期词数=全量35');
 eq(fc25[0].overdue, false, '未逾期');
 eq(fc25[1].date, '2027-04-08', '批1第5轮在4/8');
-eq(fc25[1].words, 2, '批1到期词数=遗忘池2词（巩固轮口径）');
+eq(fc25[1].words, 5, '批1到期词数=遗忘池5词（遗忘轮口径）');
 
 // 逾期：两批节点均已过 → 归入今天并标 overdue，同日聚合
 setDay(2027, 4, 10);
@@ -895,7 +916,7 @@ eq(fc25b.length, 1, '逾期批次归入今天聚合');
 eq(fc25b[0].date, '2027-04-10', '聚合在今天');
 eq(fc25b[0].days, 0, 'days=0');
 eq(fc25b[0].overdue, true, '标记逾期');
-eq(fc25b[0].words, 37, '同日两批合计37词（池2+全量35，无重复词）');
+eq(fc25b[0].words, 40, '同日两批合计40词（池5+全量35，无重复词）');
 eq(fc25b[0].batches.length, 2, '批次明细保留两批');
 eq(store.getReviewForecast(0).length, 1, 'days=0 只含今天');
 
@@ -965,7 +986,7 @@ eq(store.getStubbornWords().length, 0, '旧记录无逐词数据不进顽固词�
  
  
 
-// ---- R22：全量复习轮也累计遗忘词连续答对次数 ----
+// ---- R22：全量复习轮也累计遗忘词答对计数（答错不清零，累计达 POOL_EXIT_CORRECTS 出池）----
 storage.vocab_records_junior = []; storage.vocab_cursor_junior = 0;
 setDay(2027, 5, 1);
 store.saveLearnedBatch(store.nextBatch());
@@ -980,7 +1001,8 @@ eq(store.getRecords()[0].wrongPool.length, 1, '全量轮首次答对后遗忘词
 setDay(2027, 5, 4);
 s22 = store.buildReviewSession();
 store.finishReview(s22, {});
-eq(store.getRecords()[0].wrongPool.length, 0, '全量轮连续两次答对后移出遗忘池');
+eq(store.getRecords()[0].wrongPool.length, 1, '全量轮累计答对2次仍未达5：保留遗忘池');
+eq(store.getRecords()[0].correctStreak[s22.items[0].word], 2, '全量轮逐轮累计计数：2次');
 
 // ---- 场景26：新单词页增删本批单词（手动补充词 + 会话追加 + 删除联动，2026-10-27） ----
 storage.vocab_records_junior = []; storage.vocab_cursor_junior = 0;
@@ -1260,7 +1282,8 @@ eq(accKeys27('primary'), P28, '28e 小学的手动会话与词库不受影响');
 
 // ---- 场景29：初学「未掌握」登记（R22：快测标忘/默写拼错落池 markBatchWordsForgot）----
 // 28e 后初中账号已初始化：从这里开始干净批次。锁定契约：登记即刻进错词本、幂等、
-// 批外词忽略、跨账号隔离；正式复习连对 2 次解除；finishReview 返回移出毛数（非净变化）。
+// 批外词忽略、跨账号隔离；标忘不清零累计计数（2026-12-20 新规：累计答对5次出池、
+// 答错不清零）；finishReview 返回 {addedWords, removedWords, remaining} 对象。
 eq(store.currentAccount().id, 'junior', '29 当前为初中账号（28e 初始化后）');
 setDay(2027, 5, 1);
 store.saveLearnedBatch(store.nextBatch()); // 初中批1（35词，2027-05-01 学习）
@@ -1281,27 +1304,29 @@ let s29 = store.buildReviewSession();
 eq(s29.items.length, 35, '29 第1轮全量35词（登记不改变轮次内容）');
 const f29a = {};
 f29a[s29.items[3].word] = true;
-eq(store.finishReview(s29, f29a), 0, '29 首轮连对未满2 → 移出0');
+eq(store.finishReview(s29, f29a).removedWords.length, 0, '29 首轮答对计数1未达5 → 出池0');
 eq(store.getRecords()[0].wrongPool.length, 4, '29 池=3登记+1新忘');
-eq(store.getRecords()[0].correctStreak[m29[0]], 1, '29 登记词连对1次待确认');
-// 第2轮全量（5/3）：登记3词答对（streak=2 移出）、上轮新忘词答对（streak=1 留池）、再新忘1词
+eq(store.getRecords()[0].correctStreak[m29[0]], 1, '29 登记词累计答对1次');
+// 第2轮全量（5/3）：登记3词答对（累计2）、上轮新忘词答对（累计1）、再新忘1词（入池不清零）
 setDay(2027, 5, 3);
 s29 = store.buildReviewSession();
 const f29b = {};
 f29b[s29.items[4].word] = true; // 第5词本轮新忘
-eq(store.finishReview(s29, f29b), 3, '29 返回移出毛数3（池4→2 净-1：同轮移出3+新入1，返回与净变化脱钩）');
-eq(store.getRecords()[0].wrongPool.length, 2, '29 池=待二次确认词+本轮新忘词');
-eq(store.getWrongWords().length, 2, '29 错词本剩2词');
+const ret29b = store.finishReview(s29, f29b);
+eq(ret29b.removedWords.length, 0, '29 累计未达5不出池：removedWords=0');
+eq(ret29b.addedWords.length, 1, '29 本轮新忘1词计入 addedWords');
+eq(store.getRecords()[0].wrongPool.length, 5, '29 池=3登记+上轮新忘+本轮新忘（答错不清零计数保留）');
+eq(store.getWrongWords().length, 5, '29 错词本5词');
 
 // ---- 场景30：巩固循环（R22：十轮完成后池非空的批每 7 天一轮，直至池空结业）----
-// 手工构造：批1十轮完成、池2词（word4 已连对1次、w10 连对0次），末次复习 2027-05-20
+// 手工构造：批1十轮完成、池2词（word4 已累计答对4次、w10 累计0次），末次复习 2027-05-20
 const rs30 = store.getRecords();
 const pool30a = rs30[0].wrongPool[0];
 const pool30b = rs30[0].words[10];
 rs30[0].reviewsDone = 10;
 rs30[0].wrongPool = [pool30a, pool30b];
 rs30[0].correctStreak = {};
-rs30[0].correctStreak[pool30a.w] = 1;
+rs30[0].correctStreak[pool30a.w] = 4;
 rs30[0].correctStreak[pool30b.w] = 0;
 rs30[0].reviewHistory = [{ date: '2027-05-20', round: 10, total: 1, wrong: 0, forgot: [] }];
 storage.vocab_records_junior = rs30;
@@ -1316,7 +1341,9 @@ eq(store.buildBatchReviewSession(bid29).items.length, 2, '30 指定批次复习�
 setDay(2027, 5, 27);
 const s30 = store.buildReviewSession();
 eq(s30.items.length, 2, '30 巩固轮只考遗忘池2词');
-eq(store.finishReview(s30, {}), 1, '30 全对：连对1次的词出池，连对0次的留待下轮');
+const ret30 = store.finishReview(s30, {});
+eq(ret30.removedWords.length, 1, '30 全对：累计达5的词出池，另一词计数1留池');
+eq(ret30.removedWords[0].w, pool30a.w, '30 出池名单=计数达阈值的词');
 const r30 = store.getRecords()[0];
 eq([r30.reviewsDone, r30.wrongPool.length], [11, 1], '30 巩固轮计入第11次，池剩1词');
 eq(r30.reviewHistory[r30.reviewHistory.length - 1].round, 11, '30 历史记录 round=11（巩固轮口径）');
@@ -1461,4 +1488,151 @@ eq(store.getParallelBatches().activeCount, 0, '33e 并行批清零');
 eq(store.getParallelBatches().graduated.length, 2, '33e 两批全部毕业归组');
 const g33t = store.getParallelBatches().graduated[0].timeline[9];
 eq([g33t.status, g33t.doneDate], ['done', '2026-11-20'], '33e 毕业批末轮 done=实际完成日');
+
+// ---- 场景34：错词本累计计数边界（连续答对4次留池 → 答错不清零 → 第5次答对出池）----
+storage.vocab_records_junior = []; storage.vocab_cursor_junior = 0;
+storage.vocab_photo_words_junior = [];
+storage.vocab_photo_sessions_junior = [];
+storage.vocab_deleted_junior = [];
+delete storage.vocab_batch_extras_junior;
+setDay(2027, 8, 1);
+store.saveLearnedBatch(store.nextBatch()); // 批1：2027-08-01 学习
+const w34 = store.getRecords()[0].words[0].w;
+// 第1轮（8/2）：忘 w34 入池
+setDay(2027, 8, 2);
+let f34 = {}; f34[w34] = true;
+store.finishReview(store.buildReviewSession(), f34);
+// 第2~5轮连对：计数 1→4 递增、始终留池（阈值 5 未到不出池）
+setDay(2027, 8, 3); // 第2轮（全量）
+store.finishReview(store.buildReviewSession(), {});
+eq(store.getRecords()[0].correctStreak[w34], 1, '34 答对1次：计数1、仍在池');
+eq(store.getRecords()[0].wrongPool.length, 1, '34 计数1未达5：留池');
+setDay(2027, 8, 4); // 第3轮（全量）
+store.finishReview(store.buildReviewSession(), {});
+eq(store.getRecords()[0].correctStreak[w34], 2, '34 答对2次：计数2');
+setDay(2027, 8, 6); // 第4轮（遗忘轮，只考池）
+eq(store.buildReviewSession().items.length, 1, '34 第4轮只考遗忘池1词');
+store.finishReview(store.buildReviewSession(), {});
+eq(store.getRecords()[0].correctStreak[w34], 3, '34 答对3次：计数3、留池');
+setDay(2027, 8, 8); // 第5轮（遗忘轮）
+store.finishReview(store.buildReviewSession(), {});
+eq([store.getRecords()[0].correctStreak[w34], store.getRecords()[0].wrongPool.length],
+  [4, 1], '34 答对4次：计数4、仍留池（差1次达阈值）');
+// 第6轮答错：计数保留 4 不清零、留池
+setDay(2027, 8, 10); // 第6轮（遗忘轮）
+f34 = {}; f34[w34] = true;
+const ret34 = store.finishReview(store.buildReviewSession(), f34);
+eq([store.getRecords()[0].correctStreak[w34], store.getRecords()[0].wrongPool.length],
+  [4, 1], '34 答错不清零：计数仍4、留池');
+eq([ret34.addedWords.length, ret34.removedWords.length], [0, 0],
+  '34 已在池的词答错：不重复计 added、不出池');
+// 第7轮再答对：计数 5 → 达阈值自动出池
+setDay(2027, 8, 13); // 第7轮（遗忘轮）
+const ret34b = store.finishReview(store.buildReviewSession(), {});
+eq(store.getRecords()[0].wrongPool.length, 0, '34 累计答对5次：出池');
+eq(ret34b.removedWords.map(w => w.w).join(','), w34, '34 removedWords=达阈值词');
+eq(store.inWrongPool(w34), false, '34 已不在错词本');
+
+// ---- 场景35：finishReview 返回结构（多批到期合并会话：三段内容、跨批去重、corrects 取跨批最大）----
+storage.vocab_records_junior = [
+  { batchId: 'r35x', batchNo: 1, date: '2027-09-01', start: -1, end: -1,
+    words: [{ w: 'dup', m: 'n. 批一', p: 'pd' }, { w: 'ax', m: 'n. 艾克斯' }],
+    reviewsDone: 0, wrongPool: [], correctStreak: {}, reviewHistory: [] },
+  { batchId: 'r35y', batchNo: 2, date: '2027-09-01', start: -1, end: -1,
+    words: [{ w: 'dup', m: 'n. 批二' }, { w: 'by', m: 'n. 白洋' }],
+    reviewsDone: 0, wrongPool: [], correctStreak: {}, reviewHistory: [] }
+];
+setDay(2027, 9, 2); // 两批第1轮同日到期
+let s35 = store.buildReviewSession();
+eq(s35.items.length, 3, '35 两批同日到期合并、dup 跨批去重');
+const ret35a = store.finishReview(s35, { dup: true, ax: true });
+eq(ret35a.addedWords.length, 2, '35 addedWords 跨批按词去重（dup 两批同入只计1条）');
+eq(ret35a.addedWords.map(w => w.w).join(','), 'dup,ax', '35 新入池名单');
+eq(ret35a.removedWords.length, 0, '35 removedWords 空');
+eq(ret35a.remaining.length, 2, '35 remaining 跨批按词去重');
+eq(ret35a.remaining.map(w => w.w).join(','), 'dup,ax', '35 remaining=仍在池词');
+setDay(2027, 9, 3); // 第2轮全对：各词计数1
+store.finishReview(store.buildReviewSession(), {});
+// 直写制造跨批计数差（场景30 同款手法）：批1 dup=4、批2 dup=2
+const rs35 = store.getRecords();
+rs35[0].correctStreak.dup = 4;
+rs35[1].correctStreak.dup = 2;
+storage.vocab_records_junior = rs35;
+setDay(2027, 9, 4); // 第3轮（全量）：dup 两批同答错
+const ret35c = store.finishReview(store.buildReviewSession(), { dup: true });
+eq(ret35c.addedWords.length, 0, '35 已在池的词答错不重复计入 added');
+eq(ret35c.removedWords.length, 0, '35 答错不出池（计数保留）');
+const dup35 = ret35c.remaining.filter(w => w.w === 'dup');
+eq(dup35.length, 1, '35 remaining dup 跨批去重为一条');
+eq(dup35[0].corrects, 4, '35 remaining corrects=跨批最大 max(4,2)');
+setDay(2027, 9, 6); // 第4轮（遗忘轮，OFFSETS[3]=+5）：批1 dup 计数5 达阈值
+const ret35d = store.finishReview(store.buildReviewSession(), {});
+eq(ret35d.removedWords.length, 1, '35 批1 dup 计数5 达阈值出池');
+eq(ret35d.removedWords[0].w, 'dup', '35 removed 词条=出池词');
+eq(ret35d.removedWords[0].m, 'n. 批一', '35 removed 词条 m/p 取批次池内快照');
+eq(ret35d.remaining.filter(w => w.w === 'dup')[0].corrects, 3, '35 批2 dup 仍留池（计数3）');
+
+// ---- 场景36：标忘不清零累计计数（markBatchWordsForgot 幂等登记、不动 correctStreak，2026-12-20）----
+storage.vocab_records_junior = []; storage.vocab_cursor_junior = 0;
+storage.vocab_photo_words_junior = [];
+storage.vocab_photo_sessions_junior = [];
+storage.vocab_deleted_junior = [];
+delete storage.vocab_batch_extras_junior;
+setDay(2027, 10, 1);
+store.saveLearnedBatch(store.nextBatch()); // 批1：2027-10-01
+const bid36 = store.getRecords()[0].batchId;
+const w36 = store.getRecords()[0].words[1].w;
+setDay(2027, 10, 2);
+store.finishReview(store.buildReviewSession(), {}); // 第1轮全对：各词计数1
+setDay(2027, 10, 3);
+store.finishReview(store.buildReviewSession(), {}); // 第2轮全对：各词计数2
+eq(store.getRecords()[0].correctStreak[w36], 2, '36 前置：复习答对2次建立累计计数');
+eq(store.markBatchWordsForgot(bid36, [w36]), 1, '36 标忘入池，新入池1');
+eq(store.getRecords()[0].correctStreak[w36], 2, '36 标忘不清零：计数仍为2');
+eq(store.inWrongPool(w36), true, '36 已入错词本');
+eq(store.markBatchWordsForgot(bid36, [w36]), 0, '36 重复标忘幂等：新入池0');
+eq(store.getRecords()[0].correctStreak[w36], 2, '36 幂等重标同样不清零');
+
+// ---- 场景37：getTodayMission 空轮口径（到期但遗忘池全空也算复习任务，2026-12-20）----
+storage.vocab_records_junior = [{
+  batchId: 'r37', batchNo: 1, date: '2027-11-01', start: -1, end: -1,
+  words: [{ w: 'w37', m: 'n. 三七' }], reviewsDone: 3, wrongPool: [], correctStreak: {},
+  reviewHistory: [{ date: '2027-11-04', round: 3, total: 1, wrong: 0, forgot: [] }]
+}];
+storage.vocab_cursor_junior = store.currentBank().length; // 库尽 → 排除新学任务干扰
+storage.vocab_photo_words_junior = [];
+storage.vocab_photo_sessions_junior = [];
+delete storage.vocab_batch_extras_junior;
+setDay(2027, 11, 6); // 学习日+5 = OFFSETS[3] 到期，但池空（空轮）
+const m37 = store.getTodayMission();
+eq([m37.hasReview, m37.state, m37.reviewWords, m37.dueCount], [true, 'todo', 0, 1],
+  '37 空轮口径：hasReview 按到期批判定（旧 items 门控下空轮恒 false、轮次冻结）');
+const s37 = store.buildReviewSession();
+eq(s37.items.length, 0, '37 空轮无复习词');
+store.finishReview(s37, {});
+eq(store.getRecords()[0].reviewsDone, 4, '37 空轮自动完成：reviewsDone 推进为4');
+
+// ---- 场景38：getWrongWords 聚合 corrects 字段（多批取最大计数、旧记录缺省0）----
+storage.vocab_records_junior = [
+  { batchId: 'r38a', batchNo: 1, date: '2027-12-01', start: -1, end: -1,
+    words: [{ w: 'cw', m: 'n. 西', p: 'pc' }, { w: 'onlya', m: 'n. 甲' }],
+    reviewsDone: 3, wrongPool: [{ w: 'cw', m: 'n. 西', p: 'pc' }],
+    correctStreak: { cw: 3 }, reviewHistory: [] },
+  { batchId: 'r38b', batchNo: 2, date: '2027-12-01', start: -1, end: -1,
+    words: [{ w: 'cw', m: 'n. 西' }, { w: 'onlyb', m: 'n. 乙' }],
+    reviewsDone: 3, wrongPool: [{ w: 'cw', m: 'n. 西' }, { w: 'onlyb', m: 'n. 乙' }],
+    correctStreak: { cw: 1, onlyb: 2 }, reviewHistory: [] }
+];
+const ww38 = store.getWrongWords();
+const cw38 = ww38.filter(w => w.word === 'cw')[0];
+eq(cw38.corrects, 3, '38 corrects=该词各批计数的最大值（max(3,1)）');
+eq(cw38.batches.join(','), '1,2', '38 来源批次聚合不变');
+eq(ww38.filter(w => w.word === 'onlyb')[0].corrects, 2, '38 单批词 corrects=本批计数');
+// 旧记录无 correctStreak 字段 → 缺省 0（存量数据零迁移）
+storage.vocab_records_junior = [{
+  batchId: 'r38c', batchNo: 1, date: '2027-12-01', start: -1, end: -1,
+  words: [{ w: 'legacy', m: '' }], reviewsDone: 1, wrongPool: [{ w: 'legacy', m: '' }],
+  reviewHistory: [{ date: '2027-12-02', round: 1, total: 1, wrong: 1 }]
+}];
+eq(store.getWrongWords()[0].corrects, 0, '38 旧记录缺 correctStreak 缺省0');
 

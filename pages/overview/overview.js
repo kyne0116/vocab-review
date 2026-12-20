@@ -1,4 +1,5 @@
 const store = require('../../utils/store.js');
+const tts = require('../../utils/tts.js');
 
 // 批次状态 → 展示文案 / 样式
 const STATE = {
@@ -7,6 +8,12 @@ const STATE = {
   current: { text: '当前批', cls: 'current' },
   todo: { text: '未学习', cls: 'todo' }
 };
+
+// 复习进度文案：十轮封顶，巩固轮（第 11 次起）另计——「复习 8/10」「复习 10/10 · 巩固 2 轮」
+function reviewRoundsText(reviewsDone, rounds) {
+  const cons = reviewsDone - rounds;
+  return '复习 ' + Math.min(reviewsDone, rounds) + '/' + rounds + (cons > 0 ? ' · 巩固 ' + cons + ' 轮' : '');
+}
 
 // 目标日期距今天数（正=未来；overview 不感知 store 内部日期工具的实现）
 function daysTo(dateStr) {
@@ -74,6 +81,7 @@ function buildItem(b) {
     isDone: b.state === 'done', // R22：已完成十轮（池非空时展示「巩固 ▸」入口）
     reviewsDone: b.reviewsDone,
     rounds: b.rounds,
+    reviewText: reviewRoundsText(b.reviewsDone, b.rounds), // 巩固轮 reviewsDone 会超过十轮，展示封顶
     wrongCount: b.wrongCount,
     hasWrong: b.wrongCount > 0,
     date: b.date,
@@ -139,6 +147,17 @@ Page({
     const obj = {};
     obj[key] = !this.data.batches[i].open;
     this.setData(obj);
+  },
+
+  // 点单词：英文 + 中文连读一遍（同学习记录页 / 词库页口径；未学批次同样可点读）
+  tapWord: function (e) {
+    const b = this.data.batches[Number(e.currentTarget.dataset.bi)];
+    const w = b && b.words.find(function (x) { return x.w === e.currentTarget.dataset.w; });
+    if (w) tts.speakPair(w.w, w.m, 1, 1200);
+  },
+
+  onUnload: function () {
+    tts.stopSpoken(); // 离开页面停止朗读
   },
   goNew: function () { wx.navigateTo({ url: '/pages/new/new' }); },
   goReview: function (e) {

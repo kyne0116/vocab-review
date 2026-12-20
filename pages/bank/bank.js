@@ -203,5 +203,9 @@ Page({
         that.refresh();
       }
     });
+  },
+
+  onUnload: function () {
+    tts.stopSpoken(); // 离开页面停止朗读
   }
 });

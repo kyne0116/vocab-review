@@ -128,8 +128,39 @@
   font-weight: 600;
   border: 2rpx solid rgba(255, 255, 255, 0.55);
 }
-.hero-cele { font-size: 80rpx; line-height: 1; margin-bottom: 16rpx; }
 .hero-tomorrow { margin-top: 14rpx; font-size: 26rpx; opacity: .9; }
+
+/* ---- R25 Hero 双入口：复习 / 学新并排按钮 ---- */
+.hero-btns {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 30rpx;
+}
+.hero-btn.half {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  flex-direction: column;
+  padding: 0 10rpx;
+}
+.hero-btn-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+}
+.hero-btn.half .hero-btn-play { margin-right: 10rpx; font-size: 24rpx; }
+.hero-btn-src {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  font-weight: 400;
+  opacity: .8;
+}
+.hero-btn.disabled {
+  background: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.72);
+}
+.hero-btn.disabled:active { opacity: 1; }
 
 /* ---- R24 学习进度卡：并行批次摘要 ---- */
 .prog-card { margin-bottom: 24rpx; border-left: 8rpx solid #07c160; }

@@ -7,6 +7,9 @@ Page({
     streak: 0,
     // R24 Hero：今日学习三态（todo / done / graduated）与任务构成
     mission: null,
+    // R25 双入口按钮状态（refresh 时填充）
+    reviewBtn: { active: false, empty: false, words: 0, due: 0 },
+    newBtn: { active: false, again: false, words: 0, batchNo: 0, photo: false, manual: false },
     tomorrowText: '',
     // R24 学习进度卡：并行批次摘要（最多展示 3 行，点入进度页看时间线明细）
     activeCount: 0,
@@ -24,6 +27,9 @@ Page({
   refresh: function () {
     const s = store.getStats();
     const m = store.getTodayMission();
+    // R25 双入口按钮状态：复习钮无条件可见（无到期时复习页展示复习中心看板）；
+    // 学新钮只要有待出批即可用——今天已学过（learnedToday）也提供「再学一批」
+    const nb = store.nextBatch();
     // R18：家庭榜加名次（已按已学词数降序，前三奖牌、其后序号）
     const medals = ['🥇', '🥈', '🥉'];
     const family = store.getAccountsOverview().map(function (f, i) {
@@ -43,12 +49,13 @@ Page({
       let flag = '';
       if (b.state === 'consolidating') flag = b.nextDueToday ? '巩固 · 今日' : '巩固中';
       else if (b.nextDueToday) flag = b.nextOverdueDays > 0 ? '逾期 ' + b.nextOverdueDays + ' 天' : '今日第 ' + b.nextRound + ' 轮';
+      const done = Math.min(b.reviewsDone, b.rounds); // 巩固轮 reviewsDone 会超过十轮，轮次与进度条封顶
       return {
         batchNo: b.batchNo,
         dayN: b.dayN,
-        reviewsDone: b.reviewsDone,
+        reviewsDone: done,
         rounds: b.rounds,
-        pct: Math.round(b.reviewsDone / b.rounds * 100),
+        pct: Math.round(done / b.rounds * 100),
         flag: flag,
         overdue: b.nextDueToday && b.nextOverdueDays > 0,
         finalShort: b.finalDate.slice(5),
@@ -60,6 +67,20 @@ Page({
       accountDesc: s.account.desc,
       streak: store.getStreak(),
       mission: m,
+      reviewBtn: {
+        active: m.hasReview,
+        empty: m.hasReview && m.reviewWords === 0, // 空轮：到期批次的遗忘池都为空
+        words: m.reviewWords,
+        due: m.dueCount
+      },
+      newBtn: {
+        active: !!nb,
+        again: m.learnedToday,
+        words: nb ? nb.words.length : 0,
+        batchNo: nb ? nb.batchNo : 0,
+        photo: nb ? !!nb.photo : false,
+        manual: nb ? !!nb.manual : false
+      },
       tomorrowText: tomorrowText,
       activeCount: pb.activeCount,
       progressRows: progressRows,
@@ -70,15 +91,14 @@ Page({
     });
   },
 
-  // R24 Hero 主按钮：先做到期复习，复习完由复习页衔接进新单词页；无到期直接学新
-  goToday: function () {
-    const m = this.data.mission;
-    if (!m) return;
-    if (m.hasReview) {
-      wx.navigateTo({ url: '/pages/review/review?today=1' });
-    } else if (m.hasNew) {
-      wx.navigateTo({ url: '/pages/new/new' });
-    }
+  // R25 双入口：复习钮无条件进入（无到期任务时复习页展示复习中心看板，属预期行为）
+  goReviewEntry: function () {
+    wx.navigateTo({ url: '/pages/review/review?today=1' });
+  },
+  // R25 双入口：学新钮仅在还有待出批时进入（灰态不触发）
+  goNewEntry: function () {
+    if (!this.data.newBtn || !this.data.newBtn.active) return;
+    wx.navigateTo({ url: '/pages/new/new' });
   },
 
   // 家庭榜行点击 = 切换到该账号（R13；R18 起为首页唯一的切换入口）

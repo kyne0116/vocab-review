@@ -77,11 +77,8 @@ Page({
     this.session = session;
 
     if (session.due.length === 0) {
-      // R24 今日模式兜底：到期任务消失（如切过账号）且还可学新 → 直接衔接新单词
-      if (this.canTodayNew()) {
-        wx.redirectTo({ url: '/pages/new/new' });
-        return;
-      }
+      // R25 双入口：用户显式点「复习」而无到期任务时展示复习中心看板，
+      // 不再兜底重定向到学新页（衔接学新由结果页按钮承担）
       // 没有到期任务 → 复习中心（R21-D：看板 + 未来排期条 + 正确率走势 + 巩固直达）
       this.setData({
         state: 'empty',
@@ -230,13 +227,23 @@ Page({
       revealedCount: this.data.revealedCount + add
     });
     // 对齐学习页：显示释义即报读（复习节奏用快读一遍）
-    if (c) tts.speakPair(c.word, c.meaning, 1, 800);
+    this.speakCurrent();
   },
 
-  // 点词重读一遍（英文 + 中文）
+  // 当前词英文 + 中文快读一遍
+  speakCurrent: function () {
+    const c = this.data.current;
+    if (!c) return;
+    this._speaking = c.word;
+    tts.speakPair(c.word, c.meaning, 1, 800);
+  },
+
+  // 点词重读：未显示释义时只读英文（不剧透待回忆的中文答案），显示释义后重读英文 + 中文
   readCurrent: function () {
     const c = this.data.current;
-    if (c) tts.speakPair(c.word, c.meaning, 1, 800);
+    if (!c) return;
+    if (this.data.revealed) this.speakCurrent();
+    else tts.speak(c.word, 'en_US');
   },
 
   // 出词即读：卡片出新词自动读一遍英文（只读英文，不剧透待回忆的中文释义；
@@ -312,15 +319,24 @@ Page({
   finish: function () {
     let removedWrong = 0; // 本次实际移出错词本的词数（结果页如实展示）
     let studyMarked = 0;  // 快测标忘落池的词数
+    // R25 结果三段明细（free / study 分支置空数组兜底，防模板读 undefined）
+    let wrongAdded = [];
+    let wrongRemoved = [];
+    let wrongRemaining = [];
     if (this.mode === 'free') {
-      removedWrong = store.finishFreeReview(this.session, this.data.forgotMap);
+      removedWrong = store.finishFreeReview(this.session, this.data.forgotMap); // 仍返回数字
     } else if (this.mode === 'study') {
       // R22：快测不推进复习轮次，但标忘的词落该批遗忘池（进错词本，幂等）
       const marks = Object.keys(this.studyForgotMap || {});
       studyMarked = marks.length;
       if (marks.length) store.markBatchWordsForgot(this.studyBatchId, marks);
     } else {
-      removedWrong = store.finishReview(this.session, this.data.forgotMap);
+      // R25：返回 { addedWords, removedWords, remaining }（本次新入池 / 达阈值出池 / 会话剩余池）
+      const fr = store.finishReview(this.session, this.data.forgotMap);
+      removedWrong = fr.removedWords.length;
+      wrongAdded = fr.addedWords;
+      wrongRemoved = fr.removedWords;
+      wrongRemaining = fr.remaining;
     }
     // R17：结果统计以 forgotMap 为准统一口径（卡片/列表/混用三种路径一致）；
     // 快测沿用 firstPass 口径（列表视图不开放快测，无混用）
@@ -343,6 +359,10 @@ Page({
       batchNos: nos.join('、'),
       removedWrong: removedWrong,
       studyMarked: studyMarked,
+      wrongAdded: wrongAdded,         // R25 结果三段明细：本次新入池
+      wrongRemoved: wrongRemoved,     // 本次达阈值出池
+      wrongRemaining: wrongRemaining, // 本会话各批遗忘池剩余（跨批去重，含 corrects）
+      poolExit: store.POOL_EXIT_CORRECTS, // R25 出池阈值（累计答对 N 次）
       todayNext: this.canTodayNew() // R24 今日模式：结果页主按钮换成「继续学新词」
     });
     this.updateExitGuard(); // R19：到结果页即已落库，解除返回询问
@@ -373,18 +393,22 @@ Page({
     return null;
   },
 
-  // 点词行：显示释义 + 朗读（与卡片「显示释义」同节奏）
+  // 点词行：未看过 → 显示释义 + 朗读；已看过 → 再点收起释义并停掉该词的报读
+  //（想重听可再点翻开；收起不影响「忘记」标记，也不打断其他词进行中的朗读）
   tapListWord: function (e) {
     const w = e.currentTarget.dataset.w;
     const item = this.findItem(w);
     if (!item) return;
     const listRevealed = this.data.listRevealed;
-    let add = 0;
-    if (!listRevealed[w]) { listRevealed[w] = true; add = 1; }
-    this.setData({
-      listRevealed: listRevealed,
-      revealedCount: this.data.revealedCount + add
-    });
+    if (listRevealed[w]) {
+      delete listRevealed[w];
+      this.setData({ listRevealed: listRevealed, revealedCount: Math.max(0, this.data.revealedCount - 1) });
+      if (this._speaking === w) tts.stopSpoken();
+      return;
+    }
+    listRevealed[w] = true;
+    this.setData({ listRevealed: listRevealed, revealedCount: this.data.revealedCount + 1 });
+    this._speaking = w;
     tts.speakPair(item.word, item.meaning, 1, 800);
   },
 

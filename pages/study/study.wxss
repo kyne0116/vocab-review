@@ -57,6 +57,7 @@
   padding: 20rpx 30rpx;
 }
 .toolbar-btns { display: flex; }
+.toolbar-tip { font-size: 22rpx; color: #bbb; margin-top: 4rpx; }
 .link-btn {
   color: #07c160;
   font-size: 28rpx;

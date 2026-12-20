@@ -31,7 +31,7 @@
         <text class="v">已全部安排完 🎉</text>
       </view>
       <view class="hr"></view>
-      <view class="board-note text-muted">复习节点：学后第 1、2、3、4、6、8、11、13、16、21 天；完成后仍有错词的批每 7 天巩固一轮</view>
+      <view class="board-note text-muted">复习节点：学后第 1、2、3、5、7、9、12、14、17、21 天；完成后仍有错词的批每 7 天巩固一轮</view>
     </view>
 
     <!-- R21-D：未来 7 天排期条（复习中心）——无任务的日子也占格，逾期累积到当天 -->
@@ -190,7 +190,7 @@
         </view>
       </view>
 
-      <view class="list-note text-muted">点单词看释义并朗读 · 看过释义后点 🌱 查拓展 · 圆圈标记忘记的词（不标 = 记得）</view>
+      <view class="list-note text-muted">点单词看释义并朗读，再点收起 · 看过释义后点 🌱 查拓展 · 圆圈标记忘记的词（不标 = 记得）</view>
       <button class="btn-primary" bindtap="finishList">完成复习{{forgotCount > 0 ? '（忘 ' + forgotCount + ' 词）' : ''}}</button>
     </block>
   </block>
@@ -204,14 +204,34 @@
         <view class="result-row">本批单词：{{studyTotal}} 个</view>
         <view class="result-row remember">一次记得：{{firstPass}} 个</view>
         <view class="result-row forget" wx:if="{{studyTotal - firstPass > 0}}">多记一遍才记住：{{studyTotal - firstPass}} 个</view>
-        <view class="result-note text-muted" wx:if="{{studyMarked > 0}}">快测不计入复习轮次；标忘的 {{studyMarked}} 词已记入错词本，复习连续答对 2 次自动移出</view>
+        <view class="result-note text-muted" wx:if="{{studyMarked > 0}}">快测不计入复习轮次；标忘的 {{studyMarked}} 词已记入错词本，复习累计答对 5 次自动移出</view>
         <view class="result-note text-muted" wx:else>快测不计入复习轮次；本批全部一次记住 🎉</view>
       </block>
       <block wx:else>
         <view class="result-row">复习单词：{{items.length}} 个</view>
         <view class="result-row remember">记得：{{remembered}} 个</view>
         <view class="result-row forget">忘记：{{forgot}} 个</view>
-        <view class="result-row" wx:if="{{removedWrong > 0}}">已移出错词本：{{removedWrong}} 词</view>
+        <view class="result-row" wx:if="{{mode === 'free' && removedWrong > 0}}">已移出错词本：{{removedWrong}} 词</view>
+        <!-- R25 错词本三段明细：本次新入池 / 达阈值出池 / 剩余（free 分支数据为空数组不渲染） -->
+        <view class="wrong-sec add" wx:if="{{wrongAdded.length > 0}}">
+          <view class="wrong-sec-title">⚠️ 本次新增错词 {{wrongAdded.length}} 个</view>
+          <view class="wrong-chips">
+            <view class="wrong-chip" wx:for="{{wrongAdded}}" wx:for-item="wa" wx:key="w">{{wa.w}} · {{wa.m}}</view>
+          </view>
+        </view>
+        <view class="wrong-sec ok" wx:if="{{wrongRemoved.length > 0}}">
+          <view class="wrong-sec-title">✅ 本次移出错词本 {{wrongRemoved.length}} 个</view>
+          <view class="wrong-chips">
+            <view class="wrong-chip ok" wx:for="{{wrongRemoved}}" wx:for-item="wr" wx:key="w">{{wr.w}} · {{wr.m}}</view>
+          </view>
+        </view>
+        <view class="wrong-sec left" wx:if="{{wrongRemaining.length > 0}}">
+          <view class="wrong-sec-title">📕 错词本剩余 {{wrongRemaining.length}} 词</view>
+          <view class="wrong-left-row" wx:for="{{wrongRemaining}}" wx:for-item="rw" wx:key="w">
+            <text class="wrong-left-w">{{rw.w}}</text>
+            <text class="wrong-left-cnt">已对 {{rw.corrects}}/{{poolExit}} 次</text>
+          </view>
+        </view>
         <view class="result-note text-muted" wx:if="{{mode === 'free'}}">已移出错词本 {{removedWrong}} 词；忘记的词保留待巩固</view>
         <view class="result-note text-muted" wx:else>涉及批次：{{batchNos}}</view>
       </block>

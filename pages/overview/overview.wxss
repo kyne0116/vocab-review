@@ -180,6 +180,8 @@
   border-bottom: 1rpx solid #f7f7f7;
 }
 .word-item:last-child { border-bottom: none; }
+.word-item:active { background: #fafafa; } /* 点读反馈 */
+.words-tip { font-size: 22rpx; }
 .w { font-weight: bold; font-size: 28rpx; }
 .m { color: #666; font-size: 26rpx; margin-left: 20rpx; text-align: right; }
 

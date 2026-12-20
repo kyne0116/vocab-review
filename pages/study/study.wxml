@@ -11,12 +11,12 @@
       <view class="mode-btn" bindtap="chooseEn">
         <view class="mode-icon">🔤</view>
         <view class="mode-name">展示英文</view>
-        <view class="mode-desc">显示英文单词，点击后出现中文释义，并朗读中文</view>
+        <view class="mode-desc">显示英文单词，点击后出现中文释义，并朗读英文 + 中文</view>
       </view>
       <view class="mode-btn" bindtap="chooseCn">
         <view class="mode-icon">🈶</view>
         <view class="mode-name">展示中文</view>
-        <view class="mode-desc">显示中文释义，点击后出现英文单词，并朗读英文</view>
+        <view class="mode-desc">显示中文释义，点击后出现英文单词，并朗读英文 + 中文</view>
       </view>
       <view class="mode-btn" bindtap="goSpell">
         <view class="mode-icon">✍️</view>
@@ -39,7 +39,10 @@
     </view>
 
     <view class="card toolbar">
-      <text class="text-muted">已点击 {{revealedCount}} / {{items.length}}</text>
+      <view class="toolbar-main">
+        <view class="text-muted">已点击 {{revealedCount}} / {{items.length}}</view>
+        <view class="toolbar-tip">点行朗读 · 再点收起</view>
+      </view>
       <view class="toolbar-btns">
         <view class="link-btn" bindtap="revealAll">全部显示</view>
         <view class="link-btn" bindtap="hideAll">重新开始</view>
@@ -63,12 +66,12 @@
           <block wx:if="{{mode === 'en'}}">
             <view class="study-front">{{item.w}}</view>
             <view class="study-phonetic" wx:if="{{item.p}}">{{item.p}}</view>
-            <view class="study-back" wx:if="{{item.revealed}}">🔊 {{item.m}}</view>
+            <view class="study-back" wx:if="{{item.revealed}}">{{item.m}}</view>
             <view class="study-hint" wx:else>点击显示中文并朗读</view>
           </block>
           <block wx:else>
             <view class="study-front cn">{{item.m}}</view>
-            <view class="study-back" wx:if="{{item.revealed}}">🔊 {{item.w}}<text wx:if="{{item.p}}" class="study-phonetic-inline"> {{item.p}}</text></view>
+            <view class="study-back" wx:if="{{item.revealed}}">{{item.w}}<text wx:if="{{item.p}}" class="study-phonetic-inline"> {{item.p}}</text></view>
             <view class="study-hint" wx:else>点击显示英文并朗读</view>
           </block>
         </view>

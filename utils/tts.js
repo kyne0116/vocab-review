@@ -22,10 +22,14 @@ function available() {
   return true; // 不再依赖插件，只要联网且域名配置正确即可用
 }
 
-// 停止正在进行的连读报读（重复点击 / 离开页面时调用）
+// 停止正在进行的连读报读：清掉还没播的定时器，并立即掐断正在播的那一段
+// （重复点击 / 收起释义 / 离开页面时调用）
 function stopSpoken() {
   timers.forEach(function (t) { clearTimeout(t); });
   timers = [];
+  if (audio) {
+    try { audio.stop(); } catch (e) { /* 播放器异常则忽略 */ }
+  }
 }
 
 function play(url) {

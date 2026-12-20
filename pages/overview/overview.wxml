@@ -22,7 +22,7 @@
         <view class="bh-title">第 {{b.batchNo}} 批 · {{b.rangeText}}（{{b.count}} 词）</view>
         <view class="bh-sub">
           <text class="state {{b.stateCls}}">{{b.stateText}}</text>
-          <text wx:if="{{b.isLearned}}" class="review-text">复习 {{b.reviewsDone}}/{{b.rounds}}</text>
+          <text wx:if="{{b.isLearned}}" class="review-text">{{b.reviewText}}</text>
           <text wx:if="{{b.acc !== null}}" class="acc {{b.accTrend}}">正确率 {{b.acc}}%{{b.trendArrow}}</text>
           <text wx:if="{{b.hasWrong}}" class="wrong-tag">{{b.wrongCount}} 需巩固</text>
           <text wx:if="{{b.lastActive}}" class="last-active">🕒 {{b.lastActive}}</text>
@@ -57,7 +57,8 @@
         </view>
       </view>
       <view class="hr" wx:if="{{b.isLearned}}"></view>
-      <view class="word-item" wx:for="{{b.words}}" wx:key="w">
+      <view class="words-tip text-muted">点单词朗读</view>
+      <view class="word-item" wx:for="{{b.words}}" wx:key="w" data-bi="{{bi}}" data-w="{{item.w}}" bindtap="tapWord">
         <text class="w">{{item.w}}</text>
         <text class="m">{{item.m}}</text>
       </view>

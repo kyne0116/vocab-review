@@ -28,7 +28,7 @@
       <view class="done-row">拼对单词：{{total}} 个</view>
       <view class="done-row ok">一次拼对：{{accuracy}}%</view>
       <view class="done-row">打字速度：{{speed}} 字母/分</view>
-      <view class="done-note text-muted" wx:if="{{markedCount > 0}}">拼错的 {{markedCount}} 词已在重拼中巩固，并记入错词本（复习连续答对 2 次自动移出）</view>
+      <view class="done-note text-muted" wx:if="{{markedCount > 0}}">拼错的 {{markedCount}} 词已在重拼中巩固，并记入错词本（复习累计答对 5 次自动移出，答错不清零）</view>
       <view class="done-note text-muted" wx:else>全部一次拼对，无错词 🎉</view>
       <button class="btn-primary done-btn" bindtap="again">再来一遍</button>
       <button class="btn-plain done-btn" bindtap="goBack">返回</button>

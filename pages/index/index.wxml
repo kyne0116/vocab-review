@@ -18,46 +18,66 @@
     </view>
   </view>
 
-  <!-- R24 Hero：今日学习（唯一主行动，三态） -->
+  <!-- R25 Hero：今日学习（复习 / 学新并排双入口，单结构随 mission 三态变化） -->
   <view class="hero" wx:if="{{mission}}">
-    <!-- ☀️ 待开始：任务构成 + 预计时长 + 主按钮 -->
-    <block wx:if="{{mission.state === 'todo'}}">
-      <view class="hero-title">☀️ 今日学习</view>
-      <view class="hero-tasks">
-        <view class="hero-task" wx:if="{{mission.hasReview}}">
-          <text class="hero-task-icon">🔁</text>
-          <text>复习 {{mission.reviewWords}} 词</text>
-          <text class="hero-task-sub" wx:if="{{mission.dueCount > 1}}">（{{mission.dueCount}} 批合并）</text>
+    <!-- 标题行：todo 待开始 / done 已完成或无待办 / graduated 全部毕业 -->
+    <view class="hero-title" wx:if="{{mission.state === 'todo'}}">☀️ 今日学习</view>
+    <view class="hero-title" wx:elif="{{mission.state === 'graduated'}}">🎓 全部毕业！</view>
+    <view class="hero-title" wx:else>{{mission.reviewedToday || mission.learnedToday ? '🎉 今日学习已完成' : '今日无待办任务'}}</view>
+
+    <!-- 任务构成行（todo 态展示；空轮 = 到期批次遗忘池均为空） -->
+    <view class="hero-tasks" wx:if="{{mission.state === 'todo'}}">
+      <view class="hero-task" wx:if="{{mission.hasReview}}">
+        <text class="hero-task-icon">🔁</text>
+        <text wx:if="{{mission.reviewWords > 0}}">复习 {{mission.reviewWords}} 词</text>
+        <text wx:else>复习 · 空轮自动完成</text>
+        <text class="hero-task-sub" wx:if="{{mission.dueCount > 1}}">（{{mission.dueCount}} 批合并）</text>
+      </view>
+      <view class="hero-task" wx:if="{{mission.hasNew}}">
+        <text class="hero-task-icon">📖</text>
+        <text>新学 {{mission.newWords}} 词</text>
+        <text class="hero-task-sub" wx:if="{{mission.newIsPhoto}}">（拍照批）</text>
+        <text class="hero-task-sub" wx:elif="{{mission.newIsManual}}">（手动批）</text>
+        <text class="hero-task-sub" wx:else>（第 {{mission.newBatchNo}} 批）</text>
+      </view>
+    </view>
+    <view class="hero-est" wx:if="{{mission.estMin > 0}}">预计约 {{mission.estMin}} 分钟</view>
+
+    <!-- 主按钮区：复习 / 学新并排双入口（复习钮灰态也可点，进复习中心看板） -->
+    <view class="hero-btns">
+      <view class="hero-btn half {{reviewBtn.active ? '' : 'disabled'}}" bindtap="goReviewEntry">
+        <view class="hero-btn-line" wx:if="{{reviewBtn.active && !reviewBtn.empty}}">
+          <text class="hero-btn-play">▶</text>
+          <text>开始复习 · {{reviewBtn.words}} 词</text>
         </view>
-        <view class="hero-task" wx:if="{{mission.hasNew}}">
-          <text class="hero-task-icon">📖</text>
-          <text>新学 {{mission.newWords}} 词</text>
-          <text class="hero-task-sub" wx:if="{{mission.newIsPhoto}}">（拍照批）</text>
-          <text class="hero-task-sub" wx:elif="{{mission.newIsManual}}">（手动批）</text>
-          <text class="hero-task-sub" wx:else>（第 {{mission.newBatchNo}} 批）</text>
+        <view class="hero-btn-line" wx:elif="{{reviewBtn.active}}">
+          <text class="hero-btn-play">▶</text>
+          <text>完成今日复习 · 空轮自动过</text>
+        </view>
+        <view class="hero-btn-line" wx:else>
+          <text>今日复习已完成 ✓</text>
         </view>
       </view>
-      <view class="hero-est" wx:if="{{mission.estMin > 0}}">预计约 {{mission.estMin}} 分钟</view>
-      <view class="hero-btn" bindtap="goToday">
-        <text class="hero-btn-play">▶</text>
-        <text>开始今日学习</text>
+      <view class="hero-btn half" wx:if="{{newBtn.active}}" bindtap="goNewEntry">
+        <view class="hero-btn-line">
+          <text class="hero-btn-play">📖</text>
+          <text>{{newBtn.again ? '再学一批' : '学新单词'}} · {{newBtn.words}} 词</text>
+        </view>
+        <view class="hero-btn-src" wx:if="{{newBtn.photo}}">📷 拍照批</view>
+        <view class="hero-btn-src" wx:elif="{{newBtn.manual}}">✏️ 手动批</view>
+        <view class="hero-btn-src" wx:else>第 {{newBtn.batchNo}} 批</view>
       </view>
-    </block>
+      <view class="hero-btn half disabled" wx:else>词库已学完</view>
+    </view>
 
-    <!-- 🎉 已完成 / 今日无任务：庆祝 + 明日预告 + 错词本自测出口 -->
-    <block wx:elif="{{mission.state === 'done'}}">
-      <view class="hero-cele">🎉</view>
-      <view class="hero-title">{{mission.reviewedToday || mission.learnedToday ? '今日学习已完成' : '今日无待办任务'}}</view>
-      <view class="hero-tomorrow" wx:if="{{tomorrowText}}">接下来：{{tomorrowText}}</view>
-      <view class="hero-btn secondary" wx:if="{{wrongCount > 0}}" bindtap="goWrong">📕 自由复习错词本（{{wrongCount}} 词）</view>
-    </block>
-
-    <!-- 🎓 全部毕业：引导拍照收词扩充词库 -->
-    <block wx:else>
-      <view class="hero-cele">🎓</view>
-      <view class="hero-title">全部毕业！</view>
+    <!-- done / graduated 上下文行：明日预告、毕业文案与副出口 -->
+    <block wx:if="{{mission.state === 'graduated'}}">
       <view class="hero-tomorrow">词库已学完、复习全部结业，太棒了</view>
       <view class="hero-btn secondary" bindtap="goPhoto">📷 拍照收词，扩充词库</view>
+    </block>
+    <block wx:elif="{{mission.state === 'done'}}">
+      <view class="hero-tomorrow" wx:if="{{tomorrowText}}">接下来：{{tomorrowText}}</view>
+      <view class="hero-btn secondary" wx:if="{{wrongCount > 0}}" bindtap="goWrong">📕 自由复习错词本（{{wrongCount}} 词）</view>
     </block>
   </view>
 

@@ -5,8 +5,9 @@ const tts = require('../../utils/tts.js');
 
 Page({
   data: {
-    items: [],  // [{word, phonetic, meaning, batchText}]
-    total: 0
+    items: [],  // [{word, phonetic, meaning, batchText, corrects}]（R25 corrects=累计答对次数）
+    total: 0,
+    poolExit: store.POOL_EXIT_CORRECTS || 5 // R25：出池阈值（累计答对 N 次自动移出）
   },
 
   onShow: function () {
@@ -14,11 +15,12 @@ Page({
   },
 
   refresh: function () {
+    // R25：词条现含 corrects（累计答对次数），原样透传给模板
     const items = store.getWrongWords().map(function (it) {
       it.batchText = '第' + it.batches.join('、') + '批';
       return it;
     });
-    this.setData({ items: items, total: items.length });
+    this.setData({ items: items, total: items.length, poolExit: store.POOL_EXIT_CORRECTS || 5 });
   },
 
   // 点击单词：英文 + 中文连读一遍（快速回顾）
@@ -43,5 +45,9 @@ Page({
         that.refresh();
       }
     });
+  },
+
+  onUnload: function () {
+    tts.stopSpoken(); // 离开页面停止朗读
   }
 });

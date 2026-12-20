@@ -1,6 +1,7 @@
 // 学习模式页：每批单词确认（记入记录）后，提供两种学习方式
-//  - 展示英文：显示英文单词，点击后出现中文释义并朗读中文
-//  - 展示中文：显示中文释义，点击后出现英文单词并朗读英文
+//  - 展示英文：显示英文单词，点击后出现中文释义
+//  - 展示中文：显示中文释义，点击后出现英文单词
+//  两种方式点击后都报读「英文 + 中文」；已翻开的行再点一次收起并停止报读
 const store = require('../../utils/store.js');
 const tts = require('../../utils/tts.js');
 const lk = require('../../utils/lookup.js');
@@ -32,8 +33,9 @@ Page({
   },
 
   /* ---------- 模式选择 ---------- */
-  chooseEn: function () { this.startMode('en'); },
-  chooseCn: function () { this.startMode('cn'); },
+  // 再点一次当前已选的方式不动作（此前会静默清空全部翻开状态）
+  chooseEn: function () { if (this.data.mode !== 'en') this.startMode('en'); },
+  chooseCn: function () { if (this.data.mode !== 'cn') this.startMode('cn'); },
   // 默写模式（R13）：独立页面，携带批次上下文
   goSpell: function () {
     wx.navigateTo({
@@ -55,6 +57,7 @@ Page({
   },
 
   startMode: function (mode) {
+    tts.stopSpoken(); // 切换方式 = 全部收起，停掉进行中的报读
     const items = this.data.batch.words.map(function (w) {
       return { w: w.w, p: w.p || '', m: w.m, revealed: false };
     });
@@ -62,20 +65,29 @@ Page({
   },
 
   /* ---------- 点击单词 ---------- */
+  // 首点：翻开释义 + 英中连读 3 遍；已翻开的行再点：收起释义并停掉这一行的报读
+  //（想重听点行右侧 🔊；收起后再点可重新翻开并从头报读）
   tapWord: function (e) {
-    const idx = e.currentTarget.dataset.idx;
+    const idx = Number(e.currentTarget.dataset.idx);
     const item = this.data.items[idx];
     if (!item) return;
 
-    if (!item.revealed) {
-      const obj = {};
-      obj['items[' + idx + '].revealed'] = true;
-      obj.revealedCount = this.data.revealedCount + 1;
-      this.setData(obj);
+    if (item.revealed) {
+      const close = {};
+      close['items[' + idx + '].revealed'] = false;
+      close.revealedCount = Math.max(0, this.data.revealedCount - 1);
+      this.setData(close);
+      if (this._speaking === idx) tts.stopSpoken(); // 只停本行的报读，不打断其他行
+      return;
     }
 
-    // 点击即报读：英文 + 中文连读为一遍，共3遍、每遍间隔约1.2秒
-    //（专注跟读；已翻开的词再点一次会重头报读）
+    const obj = {};
+    obj['items[' + idx + '].revealed'] = true;
+    obj.revealedCount = this.data.revealedCount + 1;
+    this.setData(obj);
+
+    // 点击即报读：英文 + 中文连读为一遍，共3遍、每遍间隔约1.2秒（专注跟读）
+    this._speaking = idx;
     tts.speakPair(item.w, item.m, 3, 1200);
   },
 
@@ -88,7 +100,9 @@ Page({
     this.setData({ items: items, revealedCount: items.length });
   },
 
+  // 「重新开始」：全部收起并停掉报读
   hideAll: function () {
+    tts.stopSpoken();
     const items = this.data.items.map(function (it) {
       it.revealed = false;
       return it;
@@ -98,8 +112,11 @@ Page({
 
   /* ---------- 行右侧操作区（R10） ---------- */
   speakWord: function (e) {
-    const item = this.data.items[e.currentTarget.dataset.idx];
-    if (item) tts.speakPair(item.w, item.m, 1, 800); // 快读一遍（英文 + 中文）
+    const idx = Number(e.currentTarget.dataset.idx);
+    const item = this.data.items[idx];
+    if (!item) return;
+    this._speaking = idx;
+    tts.speakPair(item.w, item.m, 1, 800); // 快读一遍（英文 + 中文）
   },
   openLink: function (e) {
     const item = this.data.items[e.currentTarget.dataset.idx];

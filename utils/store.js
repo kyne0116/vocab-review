@@ -5,6 +5,7 @@ const ACCOUNTS = require('../data/accounts.js');
 const BATCH_SIZE = 35;                              // 每批新单词数量
 const OFFSETS = [1, 2, 3, 5, 7, 9, 12, 14, 17, 21]; // 10次复习所在天（学习日为第0天）
 const FULL_REVIEW_ROUNDS = 3;                       // 前3次复习全部内容，后7次复习遗忘词
+const POOL_EXIT_CORRECTS = 5;                       // 错词本出池阈值：累计答对 5 次自动移出（答错不清零）
 const CONSOLIDATE_INTERVAL_DAYS = 7;                // R22：十轮完成后池非空的批，隔这么多天再考一轮遗忘池
 
 const KEY_ACCOUNT = 'vocab_account';                // 当前账号id
@@ -476,7 +477,7 @@ function saveLearnedBatch(batch) {
     words: batch.words,        // 内容快照，词库改动不影响历史
     reviewsDone: 0,            // 已完成复习次数（0~10）
     wrongPool: [],             // 遗忘池：做错/忘记的词
-    correctStreak: {},         // 遗忘词连续正式答对次数（达到2次才移出）
+    correctStreak: {},         // 遗忘词累计正式答对次数（达 POOL_EXIT_CORRECTS 次移出；答错不清零）
     reviewHistory: []          // 每次复习的记录 {date, round, total, wrong}
   });
   saveRecords(rs);
@@ -533,45 +534,67 @@ function buildReviewSession() {
   return { due: due, items: items };
 }
 
-// 完成复习：forgotMap = { 单词: true(忘记) }；返回本次实际移出遗忘池（=错词本）的
-// 词数（跨批按词去重、只计移出不计新入——R22 结果页如实展示用）
+// 完成复习：forgotMap = { 单词: true(忘记) }。错词本累计计数制（2026-12-20）：
+// 每词独立累计正式答对次数、答错不清零（仅保留已有计数），累计达 POOL_EXIT_CORRECTS
+// 次自动移出遗忘池（=错词本）；答错的词持续叠加入池。返回结果页三段展示用对象：
+// {
+//   addedWords:   [{ w, m, p }]            本次新入池的词（跨批按词去重）
+//   removedWords: [{ w, m, p }]            本次达阈值出池的词（跨批按词去重）
+//   remaining:    [{ w, m, p, corrects }]  本会话各到期批遗忘池仍在池的词（按词去重，
+//                                          含本次新入池；corrects = 该词在各批计数的最大值）
+// }
+// m/p 取该词在批次快照（rec.words / wrongPool 词条）中的字段。
 function finishReview(session, forgotMap) {
   const rs = getRecords();
-  const removedSet = {};
+  const addedSet = {};
+  const removedMap = {};
+  const remainingMap = {};
   session.due.forEach(function (due) {
     const rec = rs.find(function (x) { return x.batchId === due.batchId; });
     if (!rec) return;
     const round = rec.reviewsDone; // 本次是第 round+1 次复习（>10 为 R22 巩固轮）
     rec.correctStreak = rec.correctStreak || {};
     const before = {};
-    rec.wrongPool.forEach(function (x) { before[x.w] = true; });
+    rec.wrongPool.forEach(function (x) { before[x.w] = x; });
     let source;
     if (round < FULL_REVIEW_ROUNDS) {
       source = rec.words;
-      // 全量复习轮：忘记的词进入遗忘池；答对需连续两次才移出
+      // 全量复习轮：忘记的词进入遗忘池（不清零累计计数）；答对计数 +1，达阈值出池
       source.forEach(function (w) {
-        if (forgotMap[w.w]) rec.correctStreak[w.w] = 0;
-        else rec.correctStreak[w.w] = (rec.correctStreak[w.w] || 0) + 1;
+        if (forgotMap[w.w]) {
+          if (!rec.wrongPool.some(function (x) { return x.w === w.w; })) {
+            rec.wrongPool.push(w);
+          }
+        } else {
+          rec.correctStreak[w.w] = (rec.correctStreak[w.w] || 0) + 1;
+        }
       });
       rec.wrongPool = rec.wrongPool.filter(function (x) {
-        return !!forgotMap[x.w] || (rec.correctStreak[x.w] || 0) < 2;
-      });
-      source.forEach(function (w) {
-        if (forgotMap[w.w] && !rec.wrongPool.some(function (x) { return x.w === w.w; })) {
-          rec.wrongPool.push(w);
-        }
+        // 本轮答错的词持续留池；答对的词累计满 POOL_EXIT_CORRECTS 次移出
+        return !!forgotMap[x.w] || (rec.correctStreak[x.w] || 0) < POOL_EXIT_CORRECTS;
       });
     } else {
       source = rec.wrongPool;
-      // 遗忘词复习轮（含巩固轮）：答对移出遗忘池，答错保留
+      // 遗忘词复习轮（含巩固轮）：答错保留计数留池；答对计数 +1，达阈值移出
       rec.wrongPool = rec.wrongPool.filter(function (w) {
-        if (forgotMap[w.w]) { rec.correctStreak[w.w] = 0; return true; }
+        if (forgotMap[w.w]) return true;
         rec.correctStreak[w.w] = (rec.correctStreak[w.w] || 0) + 1;
-        return rec.correctStreak[w.w] < 2;
+        return rec.correctStreak[w.w] < POOL_EXIT_CORRECTS;
       });
     }
-    rec.wrongPool.forEach(function (x) { delete before[x.w]; });
-    Object.keys(before).forEach(function (w) { removedSet[w] = true; });
+    rec.wrongPool.forEach(function (x) {
+      if (!before[x.w]) addedSet[x.w] = { w: x.w, m: x.m, p: x.p }; // 本次新入池
+      // 仍在池的词计入 remaining（含本次新入池），corrects 跨批取最大计数
+      const c = rec.correctStreak[x.w] || 0;
+      const cur = remainingMap[x.w];
+      if (!cur) remainingMap[x.w] = { w: x.w, m: x.m, p: x.p, corrects: c };
+      else if (c > cur.corrects) cur.corrects = c;
+    });
+    Object.keys(before).forEach(function (w) {
+      if (!rec.wrongPool.some(function (x) { return x.w === w; })) {
+        removedMap[w] = { w: w, m: before[w].m, p: before[w].p }; // 达阈值出池
+      }
+    });
     const total = source.length;
     const wrongList = source.filter(function (w) { return !!forgotMap[w.w]; });
     // R21：逐词记录忘记词（forgot 数组）——批次正确率口径之外提供词级历史，
@@ -583,7 +606,11 @@ function finishReview(session, forgotMap) {
     rec.reviewsDone = round + 1;
   });
   saveRecords(rs);
-  return Object.keys(removedSet).length;
+  return {
+    addedWords: Object.keys(addedSet).map(function (w) { return addedSet[w]; }),
+    removedWords: Object.keys(removedMap).map(function (w) { return removedMap[w]; }),
+    remaining: Object.keys(remainingMap).map(function (w) { return remainingMap[w]; })
+  };
 }
 
 /* ---------- 指定批次复习（教程进度页手动点选某一批，不依赖到期调度） ---------- */
@@ -598,13 +625,16 @@ function buildBatchReviewSession(batchId) {
   return { due: [rec], items: items };
 }
 
-/* ---------- 错词本（全局聚合各批次遗忘池，按词去重） ---------- */
+/* ---------- 错词本（全局聚合各批次遗忘池，按词去重；corrects=各批累计计数最大值） ---------- */
 function getWrongWords() {
   const map = {};
   getRecords().forEach(function (r) {
     r.wrongPool.forEach(function (w) {
+      const c = (r.correctStreak && r.correctStreak[w.w]) || 0;
       if (!map[w.w]) {
-        map[w.w] = { word: w.w, phonetic: w.p || '', meaning: w.m, batches: [] };
+        map[w.w] = { word: w.w, phonetic: w.p || '', meaning: w.m, batches: [], corrects: c };
+      } else if (c > map[w.w].corrects) {
+        map[w.w].corrects = c;
       }
       if (map[w.w].batches.indexOf(r.batchNo) === -1) {
         map[w.w].batches.push(r.batchNo);
@@ -634,8 +664,9 @@ function removeWrongWord(word) {
 }
 
 // R22：初学「未掌握」登记（当日快测标忘 / 默写拼错）：把指定词记入该批遗忘池，
-// 即刻进错词本。幂等：已在池中的词只重置连对计数、不重复入池（重测答对不撤回，
-// 解除走错词本统一出口）。words 可传字符串或 { w } 词条。返回本次新入池词数。
+// 即刻进错词本。幂等：已在池中的词不重复入池（重测答对不撤回，解除走错词本统一
+// 出口）。标忘不清零累计计数（2026-12-20：答错仅保留已有 correctStreak，出池仍看
+// 累计答对达 POOL_EXIT_CORRECTS）。words 可传字符串或 { w } 词条。返回本次新入池词数。
 function markBatchWordsForgot(batchId, words) {
   const set = {};
   (words || []).forEach(function (x) {
@@ -645,11 +676,9 @@ function markBatchWordsForgot(batchId, words) {
   const rs = getRecords();
   const rec = rs.find(function (r) { return r.batchId === batchId; });
   if (!rec || !Object.keys(set).length) return 0;
-  rec.correctStreak = rec.correctStreak || {};
   let added = 0;
   rec.words.forEach(function (w) {
     if (!set[w.w]) return;
-    rec.correctStreak[w.w] = 0; // 新的未掌握信号：连对清零（无论是否已在池中）
     if (!rec.wrongPool.some(function (x) { return x.w === w.w; })) {
       rec.wrongPool.push(w);
       added++;
@@ -1042,7 +1071,9 @@ function getStubbornWords(limit) {
 
 /* ---------- 今日学习与并行进度（首页 Hero / 学习进度页，纯读推演不写存储） ---------- */
 // 今日任务构成与状态（R24）：
-// - 复习任务 = 当天到期合并会话的词数（到期批遗忘池全空 = 空轮，计 0 词，进复习页自动完成）
+// - 复习任务 = 当天有到期批次（hasReview 按到期批数判定：到期但遗忘池全空的「空轮」
+//   也算复习任务，reviewWords 计 0，进复习页自动完成——修复旧口径按 items 词数门控
+//   导致空轮永不自动完成、批次轮次冻结的缺陷，2026-12-20）
 // - 新学任务 = 待出批存在且今天还没学过新批（每天建议一批：今天已学 → 视为完成）
 // - 三态：todo=有任务；done=今日无任务（已做完或今天本来没有，仍有未来轮次）；
 //   graduated=全部毕业（无可学新批且再无任何复习节点）
@@ -1056,7 +1087,7 @@ function getTodayMission() {
     return (r.reviewHistory || []).some(function (h) { return h.date === today; });
   });
   const nb = nextBatch();
-  const hasReview = session.items.length > 0;
+  const hasReview = session.due.length > 0; // 空轮（到期但遗忘池全空）也算复习任务
   const hasNew = !!nb && !learnedToday;
   const nd = getNextDueInfo();
   const state = (hasReview || hasNew) ? 'todo' : (nd ? 'done' : 'graduated');
@@ -1206,6 +1237,7 @@ module.exports = {
   BATCH_SIZE: BATCH_SIZE,
   OFFSETS: OFFSETS,
   FULL_REVIEW_ROUNDS: FULL_REVIEW_ROUNDS,
+  POOL_EXIT_CORRECTS: POOL_EXIT_CORRECTS,
   CONSOLIDATE_INTERVAL_DAYS: CONSOLIDATE_INTERVAL_DAYS,
   todayStr: todayStr,
   addDays: addDays,
